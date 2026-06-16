@@ -1,0 +1,1010 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Three Tuning Worlds</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: #0a0a0f;
+    color: #e8e0d0;
+    font-family: 'Georgia', serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px;
+  }
+
+  h1 {
+    font-size: 1.6rem;
+    font-weight: normal;
+    letter-spacing: 0.15em;
+    color: #c8b890;
+    margin-bottom: 6px;
+    text-align: center;
+  }
+
+  .subtitle {
+    font-size: 0.8rem;
+    color: #666;
+    letter-spacing: 0.1em;
+    margin-bottom: 18px;
+    text-align: center;
+  }
+
+  /* ── top row: tuning mode buttons ── */
+  .mode-buttons {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .mode-btn {
+    padding: 8px 18px;
+    border: 1px solid #444;
+    background: #111;
+    color: #999;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.82rem;
+    letter-spacing: 0.08em;
+    border-radius: 3px;
+    transition: all 0.2s;
+  }
+  .mode-btn:hover                { border-color: #888; color: #ccc; }
+  .mode-btn.active               { border-color: #c8a060; color: #c8a060; background: #1a1408; }
+  .mode-btn.wolf.active          { border-color: #c04040; color: #e06060; background: #1a0808; }
+  .mode-btn.spiral.active        { border-color: #4080c0; color: #70b0f0; background: #08101a; }
+
+  /* ── play-style toggle ── */
+  .style-row {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+    align-items: center;
+  }
+
+  .style-btn {
+    padding: 6px 16px;
+    border: 1px solid #333;
+    background: #0d0d0d;
+    color: #666;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+    border-radius: 2px;
+    transition: all 0.2s;
+  }
+  .style-btn:hover { border-color: #666; color: #aaa; }
+  .style-btn.active {
+    border-color: #6699cc;
+    color: #aaccee;
+    background: #0a1018;
+  }
+
+  /* ── play row ── */
+  .play-row {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+    align-items: center;
+  }
+
+  #playBtn {
+    padding: 9px 28px;
+    border: 1px solid #556;
+    background: #111;
+    color: #bbb;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.88rem;
+    letter-spacing: 0.1em;
+    border-radius: 3px;
+    transition: all 0.2s;
+    min-width: 110px;
+  }
+  #playBtn:hover   { border-color: #99a; color: #eee; }
+  #playBtn.playing { border-color: #a04040; color: #e06060; background: #1a0808; }
+
+  .play-note-label {
+    font-size: 0.75rem;
+    color: #6688aa;
+    min-width: 140px;
+    text-align: left;
+    letter-spacing: 0.04em;
+  }
+
+  .tempo-wrap {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    color: #667;
+  }
+  .tempo-wrap input[type=range] { width: 80px; accent-color: #7788aa; }
+  #tempoVal { color: #99aacc; min-width: 28px; font-size: 0.74rem; }
+
+  /* canvas shows pointer on hover so clicks feel afforded */
+  canvas { cursor: pointer; }
+
+  /* ── canvas ── */
+  .canvas-wrap { position: relative; width: 560px; height: 560px; }
+  canvas       { position: absolute; top: 0; left: 0; }
+
+  /* ── info panel ── */
+  .info-panel {
+    margin-top: 16px;
+    max-width: 560px;
+    background: #0f0f14;
+    border: 1px solid #222;
+    border-radius: 4px;
+    padding: 14px 18px;
+    font-size: 0.78rem;
+    line-height: 1.7;
+    color: #aaa;
+  }
+  .info-panel strong  { color: #c8a060; }
+  .info-panel .wolf-t { color: #e06060; }
+  .info-panel .spir-t { color: #70b0f0; }
+
+  /* ── spiral slider ── */
+  .spiral-controls {
+    display: none;
+    gap: 8px;
+    margin-top: 10px;
+    align-items: center;
+    font-size: 0.75rem;
+    color: #777;
+    max-width: 560px;
+    width: 100%;
+  }
+  .spiral-controls input[type=range] { flex: 1; accent-color: #4080c0; }
+  #revLabel { color: #70b0f0; min-width: 30px; }
+</style>
+</head>
+<body>
+
+<h1>Circle of Fifths</h1>
+<p class="subtitle">THREE TUNING WORLDS · <span style="color:#c04040">🐺</span> WOLF · <span style="color:#70b0f0">↻</span> SPIRAL</p>
+
+<div class="mode-buttons">
+  <button class="mode-btn active" id="btn-equal"  onclick="setMode('equal')">Equal Temperament</button>
+  <button class="mode-btn wolf"   id="btn-wolf"   onclick="setMode('wolf')">Natural Fifths / Wolf</button>
+  <button class="mode-btn spiral" id="btn-spiral" onclick="setMode('spiral')">Spiral of Fifths</button>
+</div>
+
+<div class="style-row">
+  <button class="style-btn active" id="btn-succession" onclick="setStyle('succession')">Succession</button>
+  <button class="style-btn"        id="btn-intervals"  onclick="setStyle('intervals')">Intervals</button>
+</div>
+
+<div class="play-row">
+  <button id="playBtn" onclick="togglePlay()">▶ Play</button>
+  <span class="play-note-label" id="noteLabel">&nbsp;</span>
+  <div class="tempo-wrap">♩= <input type="range" id="tempoSlider" min="30" max="200" value="100" oninput="onTempo(this.value)"> <span id="tempoVal">100</span> bpm</div>
+</div>
+
+<div class="canvas-wrap">
+  <canvas id="cv" width="560" height="560"></canvas>
+</div>
+
+<div class="info-panel" id="infoPanel"></div>
+
+<div class="spiral-controls" id="spiralControls">
+  <span>Revolutions:</span>
+  <input type="range" id="revSlider" min="1" max="9" step="0.5" value="9" oninput="onRevSlider(this.value)">
+  <span id="revLabel">9</span>
+</div>
+
+<script>
+const cv  = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = 560, H = 560, CX = 280, CY = 280;
+
+const NOTES      = ['C','G','D','A','E','B','F♯','C♯','G♯','D♯','A♯','F'];
+const ENHARMONIC = ['C','G','D','A','E','B','F♯','C♯','G♯','D♯','A♯','F'];
+const FIFTH_CENTS = 701.955;
+const C2 = 65.406;
+const C3 = 130.813;
+const C4 = 261.626;
+const ET_SEMI = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5]; // CoF semitone offsets
+
+let mode      = 'equal';
+let playStyle = 'succession';   // 'succession' | 'intervals'
+let spiralRevs = 9;
+let bpm = 100;
+function noteMs() { return Math.round(60000 / bpm); }
+function onTempo(v) { bpm = parseInt(v); document.getElementById('tempoVal').textContent = v; }
+
+// ── AUDIO STATE ──────────────────────────────────────────────────────────────
+let audioCtx    = null;
+let masterComp  = null;   // dynamics compressor shared by all oscillators
+let isPlaying   = false;
+let stopRequested = false;
+let playTimers  = [];
+let currentPlayIndex  = -1;
+let currentPlayIndex2 = -1;
+
+function getAC() {
+  if (!audioCtx || audioCtx.state === 'closed') {
+    audioCtx   = new (window.AudioContext || window.webkitAudioContext)();
+    // Master compressor: prevents clipping when multiple notes overlap,
+    // and adds gentle "glue" so all notes cut through at similar loudness
+    masterComp = audioCtx.createDynamicsCompressor();
+    masterComp.threshold.value = -18;   // start compressing at -18 dBFS
+    masterComp.knee.value      =  10;   // soft knee
+    masterComp.ratio.value     =   5;   // 5:1 — firm but not limiting
+    masterComp.attack.value    = 0.003; // 3 ms fast attack
+    masterComp.release.value   = 0.12;  // 120 ms release
+    masterComp.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+// ── EQUAL-LOUDNESS GAIN COMPENSATION ─────────────────────────────────────────
+// The ear is far less sensitive below ~200 Hz and above ~6 kHz (Fletcher-Munson).
+// These multipliers lift quiet extremes to roughly equal perceived loudness.
+function noteGain(base, f) {
+  let m;
+  if      (f <  65)  m = 4.5;   // C2 territory — nearly inaudible as sine
+  else if (f < 100)  m = 3.2;
+  else if (f < 160)  m = 2.2;
+  else if (f < 260)  m = 1.5;
+  else if (f < 500)  m = 1.15;
+  else if (f < 1200) m = 1.0;   // reference band — most sensitive
+  else if (f < 3000) m = 0.88;
+  else if (f < 6000) m = 0.78;
+  else               m = 0.65;
+  return Math.min(base * m, 0.46);  // hard cap to prevent distortion
+}
+
+// Low notes need harmonic content to be perceived — sine at 65 Hz is nearly silent.
+// triangle (odd harmonics) adds partials at 3f, 5f in the audible midrange.
+function noteWave(f) {
+  if (f <  90) return 'triangle';
+  if (f < 220) return 'triangle';
+  return 'sine';
+}
+
+function scheduleOsc(freq, t0, dur, gain, type, pan) {
+  const ac   = getAC();
+  const osc  = ac.createOscillator();
+  const g    = ac.createGain();
+  const dest = masterComp || ac.destination;
+  osc.connect(g);
+  if (pan !== undefined && ac.createStereoPanner) {
+    const panner = ac.createStereoPanner();
+    panner.pan.value = pan;
+    g.connect(panner); panner.connect(dest);
+  } else {
+    g.connect(dest);
+  }
+  osc.type = type || 'sine';
+  osc.frequency.value = freq;
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(gain, t0 + 0.025);
+  g.gain.setValueAtTime(gain, t0 + dur - 0.07);
+  g.gain.linearRampToValueAtTime(0, t0 + dur);
+  osc.start(t0); osc.stop(t0 + dur + 0.01);
+}
+
+function stopAll() {
+  stopRequested = true;
+  isPlaying = false;
+  playTimers.forEach(clearTimeout);
+  playTimers = [];
+  currentPlayIndex = currentPlayIndex2 = -1;
+  if (audioCtx) { audioCtx.close(); audioCtx = null; masterComp = null; }
+  document.getElementById('noteLabel').textContent = '';
+  updatePlayBtn();
+  draw();
+}
+
+function togglePlay() {
+  if (isPlaying) { stopAll(); return; }
+  const seq = buildSequence();
+  runSequence(seq.notes, seq.step);
+}
+
+function runSequence(notes, stepMs) {
+  isPlaying = true; stopRequested = false;
+  updatePlayBtn();
+  const ac = getAC();
+  const t0 = ac.currentTime + 0.05;
+  const stepSec = stepMs / 1000;
+
+  notes.forEach((n, i) => {
+    const t      = t0 + i * stepSec;
+    const isLast = i === notes.length - 1;
+    // Last note rings out at 3× duration so it's clearly audible
+    const durMult = isLast ? 3.0 : 0.88;
+    const dur     = stepSec * durMult;
+    const isDyad  = !!n.freq2;
+    const base    = n.wolf ? 0.28 : (n.close ? 0.30 : (isDyad ? 0.25 : 0.26));
+    // Single notes use adaptive waveform; dyad lower=sine, upper=triangle (timbral separation)
+    if (n.freq)  scheduleOsc(n.freq,  t,         dur,
+                   noteGain(base, n.freq),
+                   isDyad ? 'sine' : noteWave(n.freq),
+                   isDyad ? -0.45 : 0);
+    if (n.freq2) scheduleOsc(n.freq2, t + 0.008, dur,
+                   noteGain(base * 0.92, n.freq2),
+                   'triangle', 0.45);
+
+    playTimers.push(setTimeout(() => {
+      if (stopRequested) return;
+      currentPlayIndex  = n.idx  ?? i;
+      currentPlayIndex2 = n.idx2 ?? -1;
+      const freqStr = n.freq2
+        ? '  [' + n.freq.toFixed(1) + ' + ' + n.freq2.toFixed(1) + ' Hz]'
+        : '  [' + n.freq.toFixed(1) + ' Hz]';
+      document.getElementById('noteLabel').textContent = n.label + freqStr;
+      draw();
+    }, i * stepMs + 50));
+  });
+
+  // Cleanup fires after last note has had time to ring (3× stepMs)
+  playTimers.push(setTimeout(() => {
+    if (stopRequested) return;
+    isPlaying = false;
+    currentPlayIndex = currentPlayIndex2 = -1;
+    document.getElementById('noteLabel').textContent = '';
+    updatePlayBtn(); draw();
+  }, (notes.length - 1) * stepMs + stepMs * 3 + 200));
+}
+
+function updatePlayBtn() {
+  const btn = document.getElementById('playBtn');
+  btn.textContent = isPlaying ? '■ Stop' : '▶ Play';
+  btn.classList.toggle('playing', isPlaying);
+}
+
+// ── FREQUENCY HELPERS ────────────────────────────────────────────────────────
+
+// Ascending ET fifths from C2
+function buildEqualFreqs() {
+  const f = Math.pow(2, 7/12), freqs = [C2];
+  for (let i = 1; i < 12; i++) freqs.push(freqs[i-1] * f);
+  return freqs;
+}
+
+// Ascending pure fifths from C2
+function buildWolfFreqs() {
+  const freqs = [C2];
+  for (let i = 1; i < 12; i++) freqs.push(freqs[i-1] * 1.5);
+  return freqs;
+}
+
+// Pythagorean freq octave-reduced to [C3, C4), with comma drift across revolutions
+function spiralFreq(i) {
+  const cents = ((i * FIFTH_CENTS) % 1200 + 1200) % 1200;
+  return C3 * Math.pow(2, cents / 1200);
+}
+
+function octaveOf(f) { return 2 + Math.floor(Math.log2(f / C2)); }
+
+// ── SEQUENCE BUILDERS ────────────────────────────────────────────────────────
+
+function buildSequence() {
+  if (mode === 'equal') return playStyle === 'intervals' ? buildEqualIntervals()  : buildEqualSuccession();
+  if (mode === 'wolf')  return playStyle === 'intervals' ? buildWolfIntervals()   : buildWolfSuccession();
+  return                       playStyle === 'intervals' ? buildSpiralIntervals() : buildSpiralSuccession();
+}
+
+// — Equal succession: ascending notes C2 → F8, then closing C to complete the circle
+function buildEqualSuccession() {
+  const freqs = buildEqualFreqs();
+  const notes = NOTES.map((name, i) => ({ freq: freqs[i], label: name + octaveOf(freqs[i]), idx: i }));
+  // 12×700¢ = 8400¢ = 7 exact octaves → circle closes perfectly back to C
+  notes.push({ freq: C4, label: 'C  ← circle closes (700¢ × 12 = 8400¢)', idx: 0, close: true });
+  return { notes, step: noteMs() };
+}
+
+// — Equal intervals: 12 dyads, each is a 700¢ fifth in comfortable range
+function buildEqualIntervals() {
+  const notes = [];
+  for (let i = 0; i < 12; i++) {
+    const j  = (i + 1) % 12;
+    const fA = C3 * Math.pow(2, ET_SEMI[i] / 12);
+    let   fB = C3 * Math.pow(2, ET_SEMI[j] / 12);
+    if (fB <= fA) fB *= 2;   // ensure fB is the fifth ABOVE fA
+    notes.push({ freq: fA, freq2: fB, label: NOTES[i] + ' + ' + NOTES[j], idx: i, idx2: j });
+  }
+  return { notes, step: Math.round(noteMs() * 1.5) };
+}
+
+// — Wolf succession: 12 ascending pure fifths C2 → F8, then the C that closes via the wolf gap
+function buildWolfSuccession() {
+  const freqs = buildWolfFreqs();
+  const notes = ENHARMONIC.map((name, i) => ({
+    freq: freqs[i], label: name + octaveOf(freqs[i]), idx: i
+  }));
+  // Circle only closes if the 12th fifth (F→C) is shrunk to the wolf fifth (678¢)
+  notes.push({ freq: C4, label: 'C  ← reached only via wolf fifth (678¢)', idx: 0, close: true });
+  return { notes, step: noteMs() };
+}
+
+// — Wolf intervals: 11 pure fifths (702¢) + 1 wolf fifth (678.5¢).
+// All lower notes are in [C4,C5) so the comparison is direct.
+// Wolf upper note = C5 = the exact C we started from (just one octave higher),
+// proving the circle closes — but only by squeezing the last fifth by 23.46¢.
+function buildWolfIntervals() {
+  const C5    = C3 * 4;   // 523.252 Hz — the "reference C" two octaves above C3
+  const notes = [];
+  for (let i = 0; i < 12; i++) {
+    const j      = (i + 1) % 12;
+    const isWolf = i === 11;
+    // Pythagorean note, shifted up one octave into [C4, C5)
+    const fA = C3 * Math.pow(2, ((i * FIFTH_CENTS) % 1200) / 1200) * 2;
+    // Pure fifth for 11 intervals; for wolf, fB = C5 (the reference C, 1 octave above start)
+    // Pure would overshoot to fA×1.5 = 530.4 Hz (+23.46¢ above C5) — wolf corrects this
+    const fB = isWolf ? C5 : fA * 1.5;
+    const centsVal = (1200 * Math.log2(fB / fA)).toFixed(1);
+    notes.push({
+      freq: fA, freq2: fB,
+      label: ENHARMONIC[i] + ' + ' + ENHARMONIC[j]
+           + (isWolf
+               ? '  🐺 Wolf: ' + centsVal + '¢  (pure would overshoot C by +23.46¢)'
+               : '  ' + centsVal + '¢'),
+      idx: i, idx2: j, wolf: isWolf
+    });
+  }
+  return { notes, step: Math.round(noteMs() * 1.5) };
+}
+
+// — Spiral succession: notes in comma-drifting [C3,C4); C nodes labelled with accumulated comma
+function buildSpiralSuccession() {
+  const total  = Math.round(spiralRevs * 12) + 1;
+  const comma  = (12 * FIFTH_CENTS) - 8400;   // 23.46¢
+  const notes  = [];
+  for (let i = 0; i < total; i++) {
+    const rev    = Math.floor(i / 12);
+    const isC    = (i % 12 === 0);
+    const base   = getSpiralNoteName(i);
+    const label  = (isC && rev > 0)
+      ? base + '  (+' + (rev * comma).toFixed(2) + '¢ from C3)'
+      : base;
+    notes.push({ freq: spiralFreq(i), label, idx: i });
+  }
+  return { notes, step: Math.round(noteMs() * 0.5) };
+}
+
+// — Spiral intervals: continuously ascending pure fifths, folded into [C3,C5) by octave only.
+// Each fA = previous fB, so NO random jumps — only clean octave-down folds (once per ~5 steps).
+// The comma drift is audible: after 12 intervals the 'C' is +23.46¢ sharper.
+function buildSpiralIntervals() {
+  const total = Math.round(spiralRevs * 12);
+  const C5    = C3 * 4;   // upper fold boundary (2 octaves above C3)
+  const notes = [];
+  let fA = C3;
+  for (let i = 0; i < total; i++) {
+    const fB = fA * 1.5;   // pure fifth above — always fB > fA, never needs upward adjust
+    notes.push({
+      freq: fA, freq2: fB,
+      label: getSpiralNoteName(i) + ' + ' + getSpiralNoteName(i + 1),
+      idx: i, idx2: i + 1
+    });
+    // Advance to next fA: fold back by exactly one octave whenever we exceed C5
+    fA = (fB >= C5) ? fB / 2 : fB;
+  }
+  return { notes, step: Math.round(noteMs() * 0.67) };
+}
+
+// ── MODE / STYLE / SLIDER ────────────────────────────────────────────────────
+
+function setMode(m) {
+  if (isPlaying) stopAll();
+  mode = m;
+  ['equal','wolf','spiral'].forEach(x =>
+    document.getElementById('btn-'+x).classList.toggle('active', x===m));
+  document.getElementById('spiralControls').style.display = m === 'spiral' ? 'flex' : 'none';
+  draw(); updateInfo();
+}
+
+function setStyle(s) {
+  if (isPlaying) stopAll();
+  playStyle = s;
+  document.getElementById('btn-succession').classList.toggle('active', s === 'succession');
+  document.getElementById('btn-intervals').classList.toggle('active',  s === 'intervals');
+}
+
+function onRevSlider(v) {
+  spiralRevs = parseFloat(v);
+  document.getElementById('revLabel').textContent = v;
+  if (!isPlaying) draw();
+}
+
+// ── DRAW DISPATCH ────────────────────────────────────────────────────────────
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  if (mode === 'equal')     drawEqual();
+  else if (mode === 'wolf') drawWolf();
+  else                      drawSpiral();
+}
+
+// ── 1. EQUAL TEMPERAMENT ────────────────────────────────────────────────────
+
+function drawEqual() {
+  const R = 195, rLabel = 225, N = 12;
+
+  ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI*2);
+  ctx.strokeStyle = '#2a2a2a'; ctx.lineWidth = 1; ctx.stroke();
+
+  // Regular arcs
+  for (let i = 0; i < N; i++)
+    drawArcSegment(R, noteAngle(i, N), noteAngle((i+1)%N, N), '#c8a060', 2.5);
+
+  // Active arc highlight (intervals mode: bright overlay between the two active nodes)
+  if (currentPlayIndex >= 0 && currentPlayIndex2 >= 0) {
+    const a0 = noteAngle(currentPlayIndex, N), a1 = noteAngle(currentPlayIndex2, N);
+    ctx.save();
+    ctx.beginPath(); ctx.arc(CX, CY, R, a0, a1);
+    ctx.strokeStyle = '#ffe060'; ctx.lineWidth = 4;
+    ctx.shadowColor = '#ffc820'; ctx.shadowBlur = 10;
+    ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+
+  // Nodes + labels
+  for (let i = 0; i < N; i++) {
+    const ang = noteAngle(i, N);
+    const x = CX + R * Math.cos(ang), y = CY + R * Math.sin(ang);
+    const active = (i === currentPlayIndex || i === currentPlayIndex2);
+    if (active) drawGlow(x, y, 20, 'rgba(255,230,100,0.35)');
+    drawNode(x, y, active ? 13 : 10, active ? '#ffe060' : '#c8a060', '#0a0a0f');
+    const lx = CX + rLabel * Math.cos(ang), ly = CY + rLabel * Math.sin(ang);
+    drawLabel(NOTES[i], lx, ly, active ? '#ffe090' : '#e8d8b0', active ? 17 : 15);
+  }
+
+  centerText('700¢ × 12', '#555', 13);
+  centerText2('= 8400¢ = 7 octaves', '#444', 11);
+}
+
+// ── 2. WOLF FIFTH ───────────────────────────────────────────────────────────
+
+function drawWolf() {
+  const R = 195, rLabel = 225, N = 12;
+  const PURE = 701.955, WOLF = 8400 - 11 * PURE;
+
+  const wolfActive = (currentPlayIndex === 11 && currentPlayIndex2 === 0);
+  const cAng = noteAngle(0, N);   // C at top
+  const fAng = noteAngle(11, N);  // F
+  const gapDa = angleDiff(fAng, cAng);  // 30° gap between F and C
+
+  // Key screen positions
+  const cX = CX + R * Math.cos(cAng), cY = CY + R * Math.sin(cAng);
+  const fX = CX + R * Math.cos(fAng), fY = CY + R * Math.sin(fAng);
+
+  // B♯: outside the circle, slightly past C (5° exaggeration for visibility)
+  const R_BS  = R + 48;
+  const bsAng = cAng + 5 * Math.PI / 180;
+  const bsX   = CX + R_BS * Math.cos(bsAng);
+  const bsY   = CY + R_BS * Math.sin(bsAng);
+
+  // ── Very faint full-circle guide ──────────────────────────────────────────
+  ctx.beginPath(); ctx.arc(CX, CY, R, 0, Math.PI*2);
+  ctx.strokeStyle = '#1e1010'; ctx.lineWidth = 0.8; ctx.stroke();
+
+  // ── 11 solid golden arcs ──────────────────────────────────────────────────
+  for (let i = 0; i < 11; i++) {
+    const isActiveArc = (currentPlayIndex === i && currentPlayIndex2 === i + 1);
+    if (isActiveArc) {
+      ctx.save();
+      ctx.beginPath(); ctx.arc(CX, CY, R, noteAngle(i, N), noteAngle(i+1, N));
+      ctx.strokeStyle = '#ffe060'; ctx.lineWidth = 4;
+      ctx.shadowColor = '#ffc820'; ctx.shadowBlur = 10;
+      ctx.stroke(); ctx.shadowBlur = 0;
+      ctx.restore();
+    }
+    drawArcSegment(R, noteAngle(i, N), noteAngle(i+1, N), '#c8a060', 2.5);
+  }
+
+  // ── Wolf arc  F ──⟿ C  on the main circle (dashed = forced/artificial) ──
+  if (wolfActive) {
+    drawWolfArc(R, fAng, cAng, true);   // jagged red when playing
+  } else {
+    ctx.save();
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    for (let k = 0; k <= 20; k++) {
+      const ang = fAng + gapDa * (k / 20);
+      const x   = CX + R * Math.cos(ang), y = CY + R * Math.sin(ang);
+      k === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#c04040'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // ── Pure-fifth arc  F ──▶ B♯  (Bézier bulging outside the circle) ────────
+  // This shows where a 12th PURE fifth from F would actually land
+  const midPureAng = fAng + angleDiff(fAng, bsAng) * 0.5;
+  const ctrlR = R + 28;
+  const ctrlX = CX + ctrlR * Math.cos(midPureAng);
+  const ctrlY = CY + ctrlR * Math.sin(midPureAng);
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(fX, fY);
+  ctx.quadraticCurveTo(ctrlX, ctrlY, bsX, bsY);
+  ctx.strokeStyle = '#a07840'; ctx.lineWidth = 2.2; ctx.stroke();
+  ctx.restore();
+
+  // ── Dashed line  C ── ── B♯  (the 23.46¢ comma gap) ──────────────────────
+  ctx.save();
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(cX, cY); ctx.lineTo(bsX, bsY);
+  ctx.strokeStyle = '#884444'; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.restore();
+
+  // ── B♯ node (outside circle) ──────────────────────────────────────────────
+  ctx.save();
+  ctx.beginPath(); ctx.arc(bsX, bsY, 9, 0, Math.PI*2);
+  ctx.fillStyle = '#0a0a0f'; ctx.fill();
+  ctx.strokeStyle = '#cc4444'; ctx.lineWidth = 1.8; ctx.stroke();
+  ctx.beginPath(); ctx.arc(bsX, bsY, 3, 0, Math.PI*2);
+  ctx.fillStyle = '#cc4444'; ctx.fill();
+  ctx.restore();
+  // B♯ label above the node
+  ctx.save();
+  ctx.font = 'bold 14px Georgia'; ctx.fillStyle = '#dd4444';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.fillText('B♯', bsX, bsY - 11);
+  ctx.restore();
+
+  // ── Italic annotations (matching the reference image style) ───────────────
+  ctx.save();
+  ctx.font = 'italic 11px Georgia';
+  // "wolf fifth" near the dashed F→C arc
+  const wLabelAng = fAng + gapDa * 0.5;
+  ctx.fillStyle = '#cc5555';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('wolf fifth', CX + (R - 32) * Math.cos(wLabelAng), CY + (R - 32) * Math.sin(wLabelAng));
+  // "perfect fifths" near G (first arc after C)
+  const pLabelAng = noteAngle(1, N) - 0.12;
+  ctx.fillStyle = '#a07840';
+  ctx.fillText('perfect fifths', CX + (R + 50) * Math.cos(pLabelAng), CY + (R + 50) * Math.sin(pLabelAng));
+  ctx.restore();
+
+  // ── 12 main nodes + labels ────────────────────────────────────────────────
+  for (let i = 0; i < N; i++) {
+    const ang = noteAngle(i, N);
+    const x   = CX + R * Math.cos(ang), y = CY + R * Math.sin(ang);
+    const isWolfNode = (i === 0 || i === 11);
+    const active     = (i === currentPlayIndex || i === currentPlayIndex2);
+    const col  = isWolfNode ? '#c04040' : '#c8a060';
+    const acol = isWolfNode ? '#ff6060' : '#ffe060';
+    if (active) drawGlow(x, y, 20, isWolfNode ? 'rgba(255,60,60,0.4)' : 'rgba(255,230,100,0.35)');
+    drawNode(x, y, active ? 13 : 10, active ? acol : col, '#0a0a0f');
+    const lx = CX + rLabel * Math.cos(ang), ly = CY + rLabel * Math.sin(ang);
+    drawLabel(NOTES[i], lx, ly,
+      active ? acol : (isWolfNode ? '#e08080' : '#e8d8b0'), active ? 17 : 15);
+  }
+
+  centerText('Wolf: ' + WOLF.toFixed(1) + '¢', wolfActive ? '#ff4040' : '#993333', 12);
+  centerText2('C ≠ B♯  (+23.46¢ comma)', '#663333', 10);
+}
+
+function drawWolfArc(R, a0, a1, active) {
+  ctx.save();
+  const steps = 22, da = angleDiff(a0, a1);
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const ang = a0 + da * (i / steps);
+    const jitter = (i > 0 && i < steps) ? (i % 2 === 0 ? 7 : -7) : 0;
+    const x = CX + (R + jitter) * Math.cos(ang), y = CY + (R + jitter) * Math.sin(ang);
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = active ? '#ff3030' : '#c04040';
+  ctx.lineWidth   = active ? 3.5 : 2.5;
+  ctx.shadowColor = '#ff4040'; ctx.shadowBlur = active ? 22 : 10;
+  ctx.stroke(); ctx.shadowBlur = 0;
+  ctx.restore();
+}
+
+function drawWolfLabel(R, a0, a1, text) {
+  const mid = a0 + angleDiff(a0, a1) * 0.5;
+  ctx.save();
+  ctx.font = 'bold 11px Georgia'; ctx.fillStyle = '#e05050';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, CX + (R - 30) * Math.cos(mid), CY + (R - 30) * Math.sin(mid));
+  ctx.restore();
+}
+
+// ── 3. SPIRAL OF FIFTHS ─────────────────────────────────────────────────────
+
+function drawSpiral() {
+  const totalNotes = Math.round(spiralRevs * 12) + 1;
+  const Rmin = 60, Rmax = 210;
+  // 30° per CoF step (1/12 circle), scaled by pure/ET ratio so each revolution
+  // overshoots by the Pythagorean comma (≈0.93° per revolution = visually open spiral)
+  const angStep = (2 * Math.PI / 12) * (FIFTH_CENTS / 700);
+
+  const pts = [];
+  for (let i = 0; i < totalNotes; i++) {
+    const ang = -Math.PI/2 + i * angStep;
+    const r   = Rmin + (Rmax - Rmin) * (i / 12) / spiralRevs;
+    pts.push({ x: CX + r * Math.cos(ang), y: CY + r * Math.sin(ang), ang, name: getSpiralNoteName(i) });
+  }
+
+  // Lines
+  for (let i = 0; i < pts.length - 1; i++) {
+    const t   = i / (pts.length - 2);
+    const col = lerpColor('#4060a0', '#70d0ff', t);
+    // Highlight active interval segment
+    const segActive = (i === currentPlayIndex && i + 1 === currentPlayIndex2);
+    ctx.beginPath();
+    ctx.moveTo(pts[i].x, pts[i].y); ctx.lineTo(pts[i+1].x, pts[i+1].y);
+    ctx.strokeStyle = segActive ? '#a0e8ff' : col;
+    ctx.lineWidth   = segActive ? 3.5 : 2;
+    if (segActive) { ctx.shadowColor = '#80d0ff'; ctx.shadowBlur = 10; }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // Nodes
+  for (let i = 0; i < pts.length; i++) {
+    const p   = pts[i];
+    const t   = i / (pts.length - 1);
+    const col = lerpColor('#4060a0', '#70d0ff', t);
+    const active = (i === currentPlayIndex || i === currentPlayIndex2);
+    const sz   = (i === 0 || i === pts.length - 1) ? 9 : 6;
+    if (active) drawGlow(p.x, p.y, 16, 'rgba(100,200,255,0.4)');
+    drawNode(p.x, p.y, active ? sz + 4 : sz, active ? '#a0e8ff' : col, '#0a0a0f');
+
+    const showLabel = i < 12 || i % 12 === 0;
+    if (showLabel) {
+      const off = active ? 22 : 18;
+      drawLabel(p.name, p.x + off * Math.cos(p.ang), p.y + off * Math.sin(p.ang),
+        active ? '#a0e8ff' : col, active ? 13 : 11);
+    }
+  }
+
+  const comma = (12 * FIFTH_CENTS) - 8400;
+  centerText('Pythagorean comma', '#4488cc', 11);
+  centerText2('+' + comma.toFixed(2) + '¢ per revolution', '#3366aa', 10);
+}
+
+function getSpiralNoteName(i) {
+  const names = ['C','G','D','A','E','B','F♯','C♯','G♯','D♯','A♯','F'];
+  const sups  = ['','¹','²','³','⁴','⁵','⁶','⁷','⁸','⁹'];
+  const rev   = Math.floor(i / 12);
+  return names[i % 12] + (rev > 0 ? (sups[rev] || String(rev)) : '');
+}
+
+// ── DRAW HELPERS ─────────────────────────────────────────────────────────────
+
+function noteAngle(i, N) { return -Math.PI/2 + (i / N) * Math.PI * 2; }
+
+function angleDiff(a0, a1) { let d = a1 - a0; if (d < 0) d += Math.PI * 2; return d; }
+
+function drawArcSegment(R, a0, a1, color, lw) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(CX, CY, R, a0, a1);
+  ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.stroke();
+  ctx.restore();
+}
+
+function drawGlow(x, y, r, color) {
+  ctx.save();
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+  g.addColorStop(0, color); g.addColorStop(1, 'transparent');
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2);
+  ctx.fillStyle = g; ctx.fill();
+  ctx.restore();
+}
+
+function drawNode(x, y, r, strokeColor, bg) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI*2);
+  ctx.fillStyle = bg || '#0a0a0f'; ctx.fill();
+  ctx.strokeStyle = strokeColor; ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, r * 0.35, 0, Math.PI*2);
+  ctx.fillStyle = strokeColor; ctx.fill();
+  ctx.restore();
+}
+
+function drawLabel(text, x, y, color, size) {
+  ctx.save();
+  ctx.font = `${size || 14}px Georgia`; ctx.fillStyle = color;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
+
+function centerText(text, color, size) {
+  ctx.save();
+  ctx.font = `${size}px Georgia`; ctx.fillStyle = color;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, CX, CY - 8);
+  ctx.restore();
+}
+
+function centerText2(text, color, size) {
+  ctx.save();
+  ctx.font = `${size}px Georgia`; ctx.fillStyle = color;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, CX, CY + 10);
+  ctx.restore();
+}
+
+function lerpColor(c1, c2, t) {
+  const p = (c, s) => parseInt(c.slice(s, s+2), 16);
+  const [r1,g1,b1] = [p(c1,1), p(c1,3), p(c1,5)];
+  const [r2,g2,b2] = [p(c2,1), p(c2,3), p(c2,5)];
+  return `rgb(${Math.round(r1+(r2-r1)*t)},${Math.round(g1+(g2-g1)*t)},${Math.round(b1+(b2-b1)*t)})`;
+}
+
+// ── INFO PANEL ───────────────────────────────────────────────────────────────
+
+function updateInfo() {
+  const p = document.getElementById('infoPanel');
+  if (mode === 'equal') {
+    p.innerHTML = `<strong>Equal Temperament</strong><br>
+      Each fifth is compressed to exactly <strong>700¢</strong> (vs. pure 701.955¢).
+      All 12 fifths are identical and the circle closes perfectly: 12 × 700¢ = 8400¢ = 7 octaves.
+      <em>Succession</em> plays notes ascending from C2. <em>Intervals</em> plays each fifth as a simultaneous dyad — all 12 sound identical.`;
+  } else if (mode === 'wolf') {
+    p.innerHTML = `<strong>Natural Fifths — Pythagorean Tuning</strong><br>
+      Eleven fifths are pure at <strong>701.955¢</strong> each; the 12th closes at only
+      <strong class="wolf-t">678.5¢</strong> — the wolf fifth, 23.46¢ too narrow.
+      <em>Intervals</em> mode is most revealing: you hear 11 identical pure fifths, then the wolf howls on the 12th.`;
+  } else {
+    p.innerHTML = `<strong>Spiral of Fifths</strong> — <span class="spir-t">no circle, no compromise</span><br>
+      Every fifth is pure (701.955¢), the spiral never closes. <em>Succession</em> plays 5 revolutions
+      of single notes — the same name sounds sharper each time (+23.46¢/revolution).
+      <em>Intervals</em> plays consecutive pure-fifth dyads; each revolution the absolute pitch drifts up by the Pythagorean comma.`;
+  }
+}
+
+// ── CLICK TO PLAY ─────────────────────────────────────────────────────────────
+
+function pointToSegmentDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay;
+  const lenSq = dx*dx + dy*dy;
+  if (lenSq === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px-ax)*dx + (py-ay)*dy) / lenSq));
+  return Math.hypot(px - (ax + t*dx), py - (ay + t*dy));
+}
+
+function isAngBetween(ang, a0, a1) {
+  let a = ang; while (a < a0) a += Math.PI*2;
+  let b = a1;  while (b < a0) b += Math.PI*2;
+  return a >= a0 && a <= b;
+}
+
+function playClick(freq, dur) {
+  const ac = getAC();
+  scheduleOsc(freq, ac.currentTime + 0.02, dur || 0.65,
+    noteGain(0.30, freq), noteWave(freq));
+  document.getElementById('noteLabel').textContent = freq.toFixed(2) + ' Hz';
+}
+
+function playClickInterval(f1, f2, isWolf) {
+  const ac  = getAC();
+  const t0  = ac.currentTime + 0.02;
+  const base = isWolf ? 0.28 : 0.25;
+  const dur  = isWolf ? 1.3 : 1.05;
+  scheduleOsc(f1, t0,         dur, noteGain(base,        f1), 'sine',     -0.45);
+  scheduleOsc(f2, t0 + 0.008, dur, noteGain(base * 0.92, f2), 'triangle',  0.45);
+  const cents = (1200 * Math.log2(f2 / f1)).toFixed(1);
+  document.getElementById('noteLabel').textContent =
+    f1.toFixed(2) + ' + ' + f2.toFixed(2) + ' Hz  [' + cents + '¢]';
+}
+
+cv.addEventListener('click', function(e) {
+  if (isPlaying) return;
+  const rect = cv.getBoundingClientRect();
+  const px = e.clientX - rect.left;
+  const py = e.clientY - rect.top;
+
+  if (mode === 'equal' || mode === 'wolf') {
+    const R = 195, N = 12;
+    // Node click
+    for (let i = 0; i < N; i++) {
+      const ang = noteAngle(i, N);
+      if (Math.hypot(px - (CX + R*Math.cos(ang)), py - (CY + R*Math.sin(ang))) < 18) {
+        if (mode === 'equal') {
+          playClick(C3 * Math.pow(2, ET_SEMI[i] / 12));
+        } else {
+          playClick(C3 * Math.pow(2, ((i * FIFTH_CENTS) % 1200) / 1200));
+        }
+        return;
+      }
+    }
+    // Arc click
+    if (Math.abs(Math.hypot(px - CX, py - CY) - R) < 18) {
+      const clickAng = Math.atan2(py - CY, px - CX);
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        if (isAngBetween(clickAng, noteAngle(i, N), noteAngle(j, N))) {
+          if (mode === 'equal') {
+            const fA = C3 * Math.pow(2, ET_SEMI[i] / 12);
+            let fB = C3 * Math.pow(2, ET_SEMI[j] / 12);
+            if (fB <= fA) fB *= 2;
+            playClickInterval(fA, fB);
+          } else {
+            const isWolf = i === 11;
+            const fA = C3 * Math.pow(2, ((i * FIFTH_CENTS) % 1200) / 1200) * 2;
+            playClickInterval(fA, isWolf ? C3 * 4 : fA * 1.5, isWolf);
+          }
+          return;
+        }
+      }
+    }
+
+    // ── Wolf mode: B♯ node + F→B♯ pure-fifth arc ──────────────────────────
+    if (mode === 'wolf') {
+      const R_BS  = R + 48;
+      const cAng  = noteAngle(0, N);
+      const fAng  = noteAngle(11, N);
+      const bsAng = cAng + 5 * Math.PI / 180;
+      const bsX   = CX + R_BS * Math.cos(bsAng);
+      const bsY   = CY + R_BS * Math.sin(bsAng);
+      const fX    = CX + R * Math.cos(fAng);
+      const fY    = CY + R * Math.sin(fAng);
+      const midPureAng = fAng + angleDiff(fAng, bsAng) * 0.5;
+      const ctrlR = R + 28;
+      const ctrlX = CX + ctrlR * Math.cos(midPureAng);
+      const ctrlY = CY + ctrlR * Math.sin(midPureAng);
+      // F4 frequency
+      const fFreq = C3 * Math.pow(2, ((11 * FIFTH_CENTS) % 1200) / 1200) * 2;
+      const bsFreq = fFreq * 1.5; // pure fifth above F = B♯
+
+      // B♯ node click → play B♯ as single note
+      if (Math.hypot(px - bsX, py - bsY) < 18) {
+        playClick(bsFreq);
+        return;
+      }
+      // F→B♯ arc click → sample Bézier, play perfect fifth F + B♯
+      for (let t = 0; t <= 1; t += 0.04) {
+        const u = 1 - t;
+        const bx = u*u*fX + 2*u*t*ctrlX + t*t*bsX;
+        const by = u*u*fY + 2*u*t*ctrlY + t*t*bsY;
+        if (Math.hypot(px - bx, py - by) < 12) {
+          playClickInterval(fFreq, bsFreq, false);
+          return;
+        }
+      }
+    }
+
+  } else { // spiral
+    const totalNotes = Math.round(spiralRevs * 12) + 1;
+    const Rmin = 60, Rmax = 210;
+    const angStep = (2 * Math.PI / 12) * (FIFTH_CENTS / 700);
+    const pts = [];
+    for (let i = 0; i < totalNotes; i++) {
+      const ang = -Math.PI/2 + i * angStep;
+      const r = Rmin + (Rmax - Rmin) * (i / 12) / spiralRevs;
+      pts.push({ x: CX + r*Math.cos(ang), y: CY + r*Math.sin(ang) });
+    }
+    // Node click
+    for (let i = 0; i < pts.length; i++) {
+      if (Math.hypot(px - pts[i].x, py - pts[i].y) < 14) {
+        playClick(spiralFreq(i)); return;
+      }
+    }
+    // Segment click
+    for (let i = 0; i < pts.length - 1; i++) {
+      if (pointToSegmentDist(px, py, pts[i].x, pts[i].y, pts[i+1].x, pts[i+1].y) < 12) {
+        let fA = spiralFreq(i), fB = spiralFreq(i + 1);
+        if (fB <= fA) fB *= 2;
+        playClickInterval(fA, fB); return;
+      }
+    }
+  }
+});
+
+// ── INIT ─────────────────────────────────────────────────────────────────────
+draw();
+updateInfo();
+</script>
+</body>
+</html>
