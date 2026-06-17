@@ -193,9 +193,83 @@
   }
   .fold-btn:hover  { border-color: #666; color: #aaa; }
   .fold-btn.active { border-color: #6699cc; color: #aaccee; background: #0a1018; }
+
+  /* ── info button + modal ── */
+  #infoBtn {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    width: 32px;
+    height: 32px;
+    border: 1px solid #444;
+    background: #111;
+    color: #999;
+    font-family: Georgia, serif;
+    font-size: 1rem;
+    line-height: 1;
+    border-radius: 50%;
+    cursor: pointer;
+    z-index: 100;
+    transition: all 0.2s;
+  }
+  #infoBtn:hover { border-color: #888; color: #c8a060; }
+
+  .info-modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,0.75);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 200;
+  }
+  .info-modal {
+    background: #15151c;
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 28px 32px;
+    max-width: 560px;
+    max-height: 80vh;
+    overflow-y: auto;
+    color: #d8d0c0;
+    font-size: 0.9rem;
+    line-height: 1.55;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+  }
+  .info-modal h2 {
+    font-family: Georgia, serif;
+    font-size: 1.3rem;
+    margin: 0 0 12px 0;
+    color: #e8e0d0;
+    letter-spacing: 0.04em;
+  }
+  .info-modal p { margin: 0 0 12px 0; }
+  .info-modal a { color: #70b0f0; text-decoration: none; }
+  .info-modal a:hover { text-decoration: underline; }
+  .info-modal .credit {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid #333;
+    font-size: 0.85rem;
+    color: #a89a80;
+  }
+  .info-modal .close-row {
+    margin-top: 16px;
+    text-align: right;
+  }
+  .info-modal .close-btn {
+    padding: 4px 14px;
+    border: 1px solid #555;
+    background: #1a1a22;
+    color: #b0a890;
+    font-family: inherit;
+    font-size: 0.8rem;
+    border-radius: 2px;
+    cursor: pointer;
+  }
+  .info-modal .close-btn:hover { border-color: #888; color: #e0d0a0; }
 </style>
 </head>
 <body>
+
+<button id="infoBtn" onclick="showInfo()" title="About this app">ⓘ</button>
 
 <h1>Circle of Fifths</h1>
 <p class="subtitle">THREE TUNING WORLDS · <span style="color:#c04040">🐺</span> WOLF · <span style="color:#70b0f0">↻</span> SPIRAL</p>
@@ -268,6 +342,7 @@ function onTempo(v) { bpm = parseInt(v); document.getElementById('tempoVal').tex
 // ── AUDIO STATE ──────────────────────────────────────────────────────────────
 let audioCtx    = null;
 let masterComp  = null;   // dynamics compressor shared by all oscillators
+let masterFilter= null;   // master low-pass filter, tames harsh upper partials
 let isPlaying   = false;
 let stopRequested = false;
 let playTimers  = [];
@@ -285,7 +360,15 @@ function getAC() {
     masterComp.ratio.value     =   5;   // 5:1 — firm but not limiting
     masterComp.attack.value    = 0.003; // 3 ms fast attack
     masterComp.release.value   = 0.12;  // 120 ms release
-    masterComp.connect(audioCtx.destination);
+    // Master low-pass filter: tames the harsh upper partials of triangle and
+    // sawtooth waves. 8 kHz cutoff is well above the audible "air" range but
+    // rolls off the piercing 10+ kHz energy that makes raw oscillators harsh.
+    masterFilter = audioCtx.createBiquadFilter();
+    masterFilter.type = 'lowpass';
+    masterFilter.frequency.value = 8000;
+    masterFilter.Q.value = 0.7;
+    masterComp.connect(masterFilter);
+    masterFilter.connect(audioCtx.destination);
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
   return audioCtx;
@@ -308,6 +391,8 @@ async function ensureAudioRunning() {
 // ── EQUAL-LOUDNESS GAIN COMPENSATION ─────────────────────────────────────────
 // The ear is far less sensitive below ~200 Hz and above ~6 kHz (Fletcher-Munson).
 // These multipliers lift quiet extremes to roughly equal perceived loudness.
+// High frequencies are attenuated more aggressively (e.g. 0.20× above 8 kHz)
+// because raw oscillators at high pitches sound piercing and harsh.
 function noteGain(base, f) {
   let m;
   if      (f <  65)  m = 4.5;   // C2 territory — nearly inaudible as sine
@@ -316,18 +401,22 @@ function noteGain(base, f) {
   else if (f < 260)  m = 1.5;
   else if (f < 500)  m = 1.15;
   else if (f < 1200) m = 1.0;   // reference band — most sensitive
-  else if (f < 3000) m = 0.88;
-  else if (f < 6000) m = 0.78;
-  else               m = 0.65;
+  else if (f < 3000) m = 0.72;  // gentle taper
+  else if (f < 5000) m = 0.45;  // faster taper — avoid harsh upper partials
+  else if (f < 8000) m = 0.28;
+  else               m = 0.18;  // very high: nearly inaudible
   return Math.min(base * m, 0.46);  // hard cap to prevent distortion
 }
 
-// Low notes need harmonic content to be perceived — sine at 65 Hz is nearly silent.
-// triangle (odd harmonics) adds partials at 3f, 5f in the audible midrange.
+// Waveform selection per frequency band.
+// • Low notes:  triangle — odd harmonics give body, sine alone is silent at 65 Hz
+// • Mid notes:  triangle — warm and full without the buzz of sawtooth
+// • High notes: sine — pure tone, no harsh upper partials
 function noteWave(f) {
-  if (f <  90) return 'triangle';
-  if (f < 220) return 'triangle';
-  return 'sine';
+  if (f <  90)  return 'triangle';
+  if (f < 220)  return 'triangle';
+  if (f < 2000) return 'triangle';   // wider triangle band — fills out the body
+  return 'sine';                     // gentler for high notes
 }
 
 function scheduleOsc(freq, t0, dur, gain, type, pan) {
@@ -358,7 +447,7 @@ function stopAll() {
   playTimers.forEach(clearTimeout);
   playTimers = [];
   currentPlayIndex = currentPlayIndex2 = -1;
-  if (audioCtx) { audioCtx.close(); audioCtx = null; masterComp = null; }
+  if (audioCtx) { audioCtx.close(); audioCtx = null; masterComp = null; masterFilter = null; }
   document.getElementById('nowPlaying').textContent = '';
   updatePlayBtn();
   draw();
@@ -401,14 +490,16 @@ async function runSequence(notes, stepMs) {
     const dur     = stepSec * durMult;
     const isDyad  = !!n.freq2;
     const base    = n.wolf ? 0.28 : (n.close ? 0.30 : (isDyad ? 0.25 : 0.26));
-    // Single notes use adaptive waveform; dyad lower=sine, upper=triangle (timbral separation)
+    // Both single notes and dyad lower note use adaptive waveform per noteWave();
+    // dyad upper note is always triangle for timbral separation.
     if (n.freq)  scheduleOsc(n.freq,  t,         dur,
                    noteGain(base, n.freq),
-                   isDyad ? 'sine' : noteWave(n.freq),
+                   noteWave(n.freq),
                    isDyad ? -0.45 : 0);
     if (n.freq2) scheduleOsc(n.freq2, t + 0.008, dur,
                    noteGain(base * 0.92, n.freq2),
-                   'triangle', 0.45);
+                   noteWave(n.freq2),
+                   0.45);
 
     playTimers.push(setTimeout(() => {
       if (stopRequested) return;
@@ -727,6 +818,45 @@ function setFolding(f) {
     : 'no folding — pitches climb (or fall) continuously';
   draw();
 }
+
+function showInfo() {
+  // Don't double-open
+  if (document.getElementById('infoModal')) return;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'info-modal-backdrop';
+  backdrop.id = 'infoModal';
+  backdrop.addEventListener('click', e => { if (e.target === backdrop) hideInfo(); });
+  backdrop.innerHTML = `
+    <div class="info-modal" role="dialog" aria-labelledby="infoTitle">
+      <h2 id="infoTitle">Three Tuning Worlds</h2>
+      <p>The Circle of Fifths closes perfectly only in <strong>equal temperament</strong>, where every fifth is the same width (700¢). Two earlier musical ideas go further:</p>
+      <p><strong style="color:#c04040">Natural fifths (wolf)</strong> — keep all fifths acoustically pure (701.955¢), except the one forced to close the circle. That 12th fifth is squashed by 23.46¢ into the dissonant <em>wolf fifth</em> (678.5¢).</p>
+      <p><strong style="color:#70b0f0">Spiral of fifths</strong> — keep all fifths pure and accept that the circle never closes. The same note name returns each revolution, but slightly sharper (+23.46¢ per revolution, the Pythagorean comma).</p>
+      <p>Use the <em>Octave fold</em> toggle to keep every pitch in a comfortable [C3, C5) register, or switch to <em>True</em> to hear each mode's pitch climb continuously (some will leave audible range).</p>
+      <p>Use <em>Succession</em> to play notes one after another, or <em>Intervals</em> to play each fifth as a simultaneous dyad. The buttons at the top switch between the three modes.</p>
+      <p class="credit">
+        Conceptualized and implemented by
+        <a href="https://github.com/zaheralkaei" target="_blank" rel="noopener">Zaher Alkaei</a>.
+        View the source on
+        <a href="https://github.com/zaheralkaei/three-tuning-worlds" target="_blank" rel="noopener">GitHub</a>.
+      </p>
+      <div class="close-row">
+        <button class="close-btn" onclick="hideInfo()">Close</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+}
+
+function hideInfo() {
+  const m = document.getElementById('infoModal');
+  if (m) m.remove();
+}
+
+// Close on Escape
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') hideInfo();
+});
 
 // ── DRAW DISPATCH ────────────────────────────────────────────────────────────
 
@@ -1054,26 +1184,30 @@ function lerpColor(c1, c2, t) {
 
 function updateInfo() {
   const p = document.getElementById('infoPanel');
+  // The toggle text is mode-agnostic; it just describes the current state of folding.
   const foldNote = folding
     ? '<em>Octave fold: ON</em> — every note is octave-folded into [C3, C5) so you hear everything in a comfortable register.'
     : '<em>Octave fold: OFF (True)</em> — notes play at their mathematical frequencies. Pitches climb (or fall) continuously; some may leave audible range.';
   if (mode === 'equal') {
     p.innerHTML = `<strong>Equal Temperament</strong><br>
       Each fifth is compressed to exactly <strong>700¢</strong> (vs. pure 701.955¢).
-      All 12 fifths are identical and the circle closes perfectly: 12 × 700¢ = 8400¢ = 7 octaves.
-      <em>Succession</em> plays notes ascending from C2. <em>Intervals</em> plays each fifth as a simultaneous dyad — all 12 sound identical.
+      All 12 fifths are identical and the circle closes perfectly: 12 × 700¢ = 8400¢ = 7 octaves.<br>
+      <em>Succession</em> plays 12 notes ascending, then closes on C9 (7 octaves above C2).
+      <em>Intervals</em> plays 12 simultaneous fifth-dyads — all 12 sound identical.
       <br>${foldNote}`;
   } else if (mode === 'wolf') {
     p.innerHTML = `<strong>Natural Fifths — Pythagorean Tuning</strong><br>
       Eleven fifths are pure at <strong>701.955¢</strong> each; the 12th closes at only
-      <strong class="wolf-t">678.5¢</strong> — the wolf fifth, 23.46¢ too narrow.
-      <em>Intervals</em> mode is most revealing: you hear 11 identical pure fifths, then the wolf howls on the 12th.
+      <strong class="wolf-t">678.5¢</strong> — the wolf fifth, 23.46¢ too narrow.<br>
+      <em>Succession</em> plays 12 notes ascending, then closes on C9 via the wolf squeeze (the closing fifth is the only dissonant one).
+      <em>Intervals</em> is most revealing: 11 identical pure fifths, then the wolf howls on the 12th.
       <br>${foldNote}`;
   } else {
     p.innerHTML = `<strong>Spiral of Fifths</strong> — <span class="spir-t">no circle, no compromise</span><br>
-      Every fifth is pure (701.955¢), the spiral never closes. <em>Succession</em> plays multiple revolutions
-      of single notes — the same name sounds sharper each time (+23.46¢/revolution).
-      <em>Intervals</em> plays consecutive pure-fifth dyads; each revolution the absolute pitch drifts up by the Pythagorean comma.
+      Every fifth is pure (701.955¢), the spiral never closes. After 12 fifths the note
+      is <strong>+23.46¢ sharp</strong> (the Pythagorean comma) — the spiral accumulates this drift each revolution.<br>
+      <em>Succession</em> plays multiple revolutions of single notes; the same name sounds sharper each time it returns.
+      <em>Intervals</em> plays consecutive pure-fifth dyads whose absolute pitch climbs with each revolution.
       <br>${foldNote}`;
   }
 }
