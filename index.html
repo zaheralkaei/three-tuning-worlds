@@ -166,6 +166,33 @@
   }
   .spiral-controls input[type=range] { flex: 1; accent-color: #4080c0; }
   #revLabel { color: #70b0f0; min-width: 30px; }
+
+  /* ── octave-fold toggle (global: applies to all modes) ── */
+  .fold-controls {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+    align-items: center;
+    justify-content: center;
+  }
+  .fold-btn {
+    padding: 6px 16px;
+    border: 1px solid #333;
+    background: #0d0d0d;
+    color: #666;
+    font-family: inherit;
+    font-size: 0.78rem;
+    letter-spacing: 0.08em;
+    cursor: pointer;
+    border-radius: 2px;
+    transition: all 0.2s;
+    /* Fixed width so the button doesn't resize when the label changes
+       ("In-range" ↔ "True" have different lengths). */
+    min-width: 96px;
+    text-align: center;
+  }
+  .fold-btn:hover  { border-color: #666; color: #aaa; }
+  .fold-btn.active { border-color: #6699cc; color: #aaccee; background: #0a1018; }
 </style>
 </head>
 <body>
@@ -179,6 +206,15 @@
   <button class="mode-btn spiral" id="btn-spiral" onclick="setMode('spiral')">Spiral of Fifths</button>
 </div>
 
+<div class="fold-label" style="color:#777; font-size:0.75rem; letter-spacing:0.08em; margin-bottom:4px;">Octave fold</div>
+<div class="fold-hint" id="foldHint" style="color:#555; font-size:0.7rem; margin-top:0; margin-bottom:6px; min-height:1em;">notes stay in [C3, C5)</div>
+<div class="fold-controls">
+  <button class="fold-btn active" id="btn-fold-on"  onclick="setFolding(true)">In-range</button>
+  <button class="fold-btn"        id="btn-fold-off" onclick="setFolding(false)">True</button>
+</div>
+
+<div class="style-label" style="color:#777; font-size:0.75rem; letter-spacing:0.08em; margin-bottom:4px; margin-top:8px;">Play style</div>
+<div class="style-hint" id="styleHint" style="color:#555; font-size:0.7rem; margin-top:0; margin-bottom:6px; min-height:1em;">12 notes ascending, one at a time</div>
 <div class="style-row">
   <button class="style-btn active" id="btn-succession" onclick="setStyle('succession')">Succession</button>
   <button class="style-btn"        id="btn-intervals"  onclick="setStyle('intervals')">Intervals</button>
@@ -186,9 +222,10 @@
 
 <div class="play-row">
   <button id="playBtn" onclick="togglePlay()">▶ Play</button>
-  <span class="play-note-label" id="noteLabel">&nbsp;</span>
   <div class="tempo-wrap">♩= <input type="range" id="tempoSlider" min="30" max="200" value="100" oninput="onTempo(this.value)"> <span id="tempoVal">100</span> bpm</div>
 </div>
+
+<div class="now-playing" id="nowPlaying" style="min-height:1.4em; margin-bottom:16px; color:#6688aa; font-size:0.8rem; letter-spacing:0.04em; text-align:center;">&nbsp;</div>
 
 <div class="canvas-wrap">
   <canvas id="cv" width="560" height="560"></canvas>
@@ -213,11 +250,17 @@ const FIFTH_CENTS = 701.955;
 const C2 = 65.406;
 const C3 = 130.813;
 const C4 = 261.626;
+const C9 = C2 * 128;   // 7 octaves above C2 — the circle-closing pitch
 const ET_SEMI = [0, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10, 5]; // CoF semitone offsets
 
 let mode      = 'equal';
 let playStyle = 'succession';   // 'succession' | 'intervals'
 let spiralRevs = 9;
+// Global toggle: applies to ALL modes × ALL play styles.
+// • folding = true  (In-range): octave-fold every fA/fB into [C3, C5) (and closing C into [C3, C5)).
+// • folding = false (True):     keep every fA/fB at its true mathematical frequency.
+//                              Pitches climb (or fall) continuously with no folding.
+let folding = true;
 let bpm = 100;
 function noteMs() { return Math.round(60000 / bpm); }
 function onTempo(v) { bpm = parseInt(v); document.getElementById('tempoVal').textContent = v; }
@@ -246,6 +289,20 @@ function getAC() {
   }
   if (audioCtx.state === 'suspended') audioCtx.resume();
   return audioCtx;
+}
+
+// Returns a Promise that resolves once the AudioContext is fully running.
+// On the very first play after page load, the context must be CREATED and RESUMED
+// before the audio clock starts. This typically takes 20-200ms (browser-dependent),
+// and any oscillators scheduled before resume() completes are deferred — which
+// means the visual highlight (set via setTimeout, which is tied to the JS clock)
+// can fire before the audio actually plays. We await resume() so the visual
+// start time can be aligned with the audio start.
+async function ensureAudioRunning() {
+  const ac = getAC();
+  if (ac.state === 'running') return;
+  // resume() returns a Promise; awaiting it ensures the context is active.
+  try { await ac.resume(); } catch (_) { /* ignore */ }
 }
 
 // ── EQUAL-LOUDNESS GAIN COMPENSATION ─────────────────────────────────────────
@@ -302,7 +359,7 @@ function stopAll() {
   playTimers = [];
   currentPlayIndex = currentPlayIndex2 = -1;
   if (audioCtx) { audioCtx.close(); audioCtx = null; masterComp = null; }
-  document.getElementById('noteLabel').textContent = '';
+  document.getElementById('nowPlaying').textContent = '';
   updatePlayBtn();
   draw();
 }
@@ -313,15 +370,31 @@ function togglePlay() {
   runSequence(seq.notes, seq.step);
 }
 
-function runSequence(notes, stepMs) {
+async function runSequence(notes, stepMs) {
   isPlaying = true; stopRequested = false;
   updatePlayBtn();
+  // On the first play after page load, the AudioContext must be created and
+  // resumed before its clock starts. await this so the visual timer (a JS
+  // setTimeout) is measured from the moment audio actually starts — otherwise
+  // the highlight can fire before any sound is heard.
+  await ensureAudioRunning();
+  // If the user clicked Stop while we were waiting on the audio context, bail
+  // out and don't schedule any oscillators or visual timers.
+  if (stopRequested) {
+    isPlaying = false;
+    updatePlayBtn();
+    return;
+  }
+  // After resume, the audio context clock is at some value (typically very small
+  // but non-zero). Anchor the visual timer to "right after the audio started",
+  // so the first highlight and the first oscillator.start happen at the same moment.
   const ac = getAC();
-  const t0 = ac.currentTime + 0.05;
+  const audioStartTime = ac.currentTime + 0.05;
+  const visualStartMs  = performance.now();
   const stepSec = stepMs / 1000;
 
   notes.forEach((n, i) => {
-    const t      = t0 + i * stepSec;
+    const t      = audioStartTime + i * stepSec;
     const isLast = i === notes.length - 1;
     // Last note rings out at 3× duration so it's clearly audible
     const durMult = isLast ? 3.0 : 0.88;
@@ -344,19 +417,20 @@ function runSequence(notes, stepMs) {
       const freqStr = n.freq2
         ? '  [' + n.freq.toFixed(1) + ' + ' + n.freq2.toFixed(1) + ' Hz]'
         : '  [' + n.freq.toFixed(1) + ' Hz]';
-      document.getElementById('noteLabel').textContent = n.label + freqStr;
+      document.getElementById('nowPlaying').textContent = n.label + freqStr;
       draw();
-    }, i * stepMs + 50));
+    }, Math.max(0, i * stepMs - (performance.now() - visualStartMs))));
   });
 
-  // Cleanup fires after last note has had time to ring (3× stepMs)
+  // Cleanup fires after last note has had time to ring (3× stepMs), measured
+  // from the visual start anchor so the button state updates in sync with the audio.
   playTimers.push(setTimeout(() => {
     if (stopRequested) return;
     isPlaying = false;
     currentPlayIndex = currentPlayIndex2 = -1;
-    document.getElementById('noteLabel').textContent = '';
+    document.getElementById('nowPlaying').textContent = '';
     updatePlayBtn(); draw();
-  }, (notes.length - 1) * stepMs + stepMs * 3 + 200));
+  }, Math.max(0, (notes.length - 1) * stepMs + stepMs * 3 + 200 - (performance.now() - visualStartMs))));
 }
 
 function updatePlayBtn() {
@@ -389,6 +463,32 @@ function spiralFreq(i) {
 
 function octaveOf(f) { return 2 + Math.floor(Math.log2(f / C2)); }
 
+// Octave-fold f into [lo, hi). f stays within an audible/audible-pleasant range
+// while preserving its pitch class (note name) and the interval relationships.
+// Tiny epsilon absorbs float imprecision at exact octave boundaries (e.g. C2 * 2 = 130.812,
+// which is just below RANGE_LO = C3 = 130.813; without the epsilon the loop would run
+// a second time and overshoot to C4).
+function foldToRange(f, lo, hi) {
+  const eps = 1e-3;
+  while (f >= hi) f /= 2;
+  while (f <  lo - eps) f *= 2;
+  return f;
+}
+
+// Standard "comfortable hearing range" used everywhere:
+const RANGE_LO = C3;   // 130.81 Hz
+const RANGE_HI = C3 * 4;   // C5 = 523.25 Hz
+
+// Format a note label with note name + octave + frequency in Hz.
+// E.g., "C4  261.63 Hz"  or  "C4  261.63 Hz  (folded from 8371.97 Hz)" when the value differs from the original.
+function fmtNote(name, freq, origFreq) {
+  let s = name + octaveOf(freq) + '  ' + freq.toFixed(2) + ' Hz';
+  if (origFreq !== undefined && Math.abs(origFreq - freq) > 0.5) {
+    s += '  (folded from ' + origFreq.toFixed(2) + ' Hz)';
+  }
+  return s;
+}
+
 // ── SEQUENCE BUILDERS ────────────────────────────────────────────────────────
 
 function buildSequence() {
@@ -397,101 +497,195 @@ function buildSequence() {
   return                       playStyle === 'intervals' ? buildSpiralIntervals() : buildSpiralSuccession();
 }
 
-// — Equal succession: ascending notes C2 → F8, then closing C to complete the circle
+// — Equal succession: 12 notes ascending, then closes with C9 (12×700¢ = 8400¢ = 7 octaves).
+//   • In-range (folding = true):  every note is octave-folded into [C3, C5), and the
+//                                 closing C9 is also folded into [C3, C5) — lands on C3.
+//   • True     (folding = false): notes play at their true frequencies (C2 → F8, close C9).
+//                                 Pitches climb continuously. No octave folding.
 function buildEqualSuccession() {
   const freqs = buildEqualFreqs();
-  const notes = NOTES.map((name, i) => ({ freq: freqs[i], label: name + octaveOf(freqs[i]), idx: i }));
-  // 12×700¢ = 8400¢ = 7 exact octaves → circle closes perfectly back to C
-  notes.push({ freq: C4, label: 'C  ← circle closes (700¢ × 12 = 8400¢)', idx: 0, close: true });
-  return { notes, step: noteMs() };
-}
-
-// — Equal intervals: 12 dyads, each is a 700¢ fifth in comfortable range
-function buildEqualIntervals() {
-  const notes = [];
-  for (let i = 0; i < 12; i++) {
-    const j  = (i + 1) % 12;
-    const fA = C3 * Math.pow(2, ET_SEMI[i] / 12);
-    let   fB = C3 * Math.pow(2, ET_SEMI[j] / 12);
-    if (fB <= fA) fB *= 2;   // ensure fB is the fifth ABOVE fA
-    notes.push({ freq: fA, freq2: fB, label: NOTES[i] + ' + ' + NOTES[j], idx: i, idx2: j });
-  }
-  return { notes, step: Math.round(noteMs() * 1.5) };
-}
-
-// — Wolf succession: 12 ascending pure fifths C2 → F8, then the C that closes via the wolf gap
-function buildWolfSuccession() {
-  const freqs = buildWolfFreqs();
-  const notes = ENHARMONIC.map((name, i) => ({
-    freq: freqs[i], label: name + octaveOf(freqs[i]), idx: i
-  }));
-  // Circle only closes if the 12th fifth (F→C) is shrunk to the wolf fifth (678¢)
-  notes.push({ freq: C4, label: 'C  ← reached only via wolf fifth (678¢)', idx: 0, close: true });
-  return { notes, step: noteMs() };
-}
-
-// — Wolf intervals: 11 pure fifths (702¢) + 1 wolf fifth (678.5¢).
-// All lower notes are in [C4,C5) so the comparison is direct.
-// Wolf upper note = C5 = the exact C we started from (just one octave higher),
-// proving the circle closes — but only by squeezing the last fifth by 23.46¢.
-function buildWolfIntervals() {
-  const C5    = C3 * 4;   // 523.252 Hz — the "reference C" two octaves above C3
-  const notes = [];
-  for (let i = 0; i < 12; i++) {
-    const j      = (i + 1) % 12;
-    const isWolf = i === 11;
-    // Pythagorean note, shifted up one octave into [C4, C5)
-    const fA = C3 * Math.pow(2, ((i * FIFTH_CENTS) % 1200) / 1200) * 2;
-    // Pure fifth for 11 intervals; for wolf, fB = C5 (the reference C, 1 octave above start)
-    // Pure would overshoot to fA×1.5 = 530.4 Hz (+23.46¢ above C5) — wolf corrects this
-    const fB = isWolf ? C5 : fA * 1.5;
-    const centsVal = (1200 * Math.log2(fB / fA)).toFixed(1);
+  const notes = NOTES.map((name, i) => {
+    const f = folding ? foldToRange(freqs[i], RANGE_LO, RANGE_HI) : freqs[i];
+    const label = fmtNote(name, f, folding ? freqs[i] : undefined);
+    return { freq: f, label, idx: i };
+  });
+  if (folding) {
+    // Closing C (8400¢ = 7 octaves) folds down 7 times from C9 → C3.
+    const closeF = foldToRange(C9, RANGE_LO, RANGE_HI);
     notes.push({
-      freq: fA, freq2: fB,
-      label: ENHARMONIC[i] + ' + ' + ENHARMONIC[j]
-           + (isWolf
-               ? '  🐺 Wolf: ' + centsVal + '¢  (pure would overshoot C by +23.46¢)'
-               : '  ' + centsVal + '¢'),
-      idx: i, idx2: j, wolf: isWolf
+      freq: closeF,
+      label: 'C' + octaveOf(closeF) + '  ' + closeF.toFixed(2) + ' Hz'
+           + '  ← circle closes (700¢ × 12 = 8400¢ = 7 octaves; folded from C9)',
+      idx: 0, close: true
+    });
+  } else {
+    notes.push({
+      freq: C9,
+      label: 'C9  ' + C9.toFixed(2) + ' Hz'
+           + '  ← circle closes (700¢ × 12 = 8400¢ = 7 octaves)',
+      idx: 0, close: true
     });
   }
+  return { notes, step: noteMs() };
+}
+
+// — Equal intervals: 12 dyads, each a 700¢ fifth.
+//   • In-range (folding = true):  fA from the C2-based 700¢ fifth progression (linear),
+//                                 folded into [C3, C5). fB = fA × 2^(7/12).
+//   • True     (folding = false): same progression, no folding — pitches climb continuously.
+function buildEqualIntervals() {
+  const notes = [];
+  for (let i = 0; i<12; i++) {
+    const j  = (i + 1) % 12;
+    // True fA: C2 * 2^(i * 7/12) — linear 700¢ steps. NOT the CoF semitone offsets
+    // (ET_SEMI), which would make the fA bounce between octaves instead of climbing.
+    const fA_true = C2 * Math.pow(2, i * 7/12);
+    const fA = folding ? foldToRange(fA_true, RANGE_LO, RANGE_HI) : fA_true;
+    // fB is always a 700¢ fifth above fA.  fB > fA is automatic for ET.
+    const fB = fA * Math.pow(2, 7/12);
+    // Build label. In In-range mode, show "(folded from X)" for both fA and fB
+    // when the C2-based "true" freq differs from the displayed freq.
+    let label;
+    if (folding) {
+      const fB_true = fA_true * Math.pow(2, 7/12);
+      label = fmtNote(NOTES[i], fA, fA_true) + '  +  '
+            + fmtNote(NOTES[j], fB, fB_true) + '  (700¢)';
+    } else {
+      label = fmtNote(NOTES[i], fA) + '  +  '
+            + fmtNote(NOTES[j], fB) + '  (700¢)';
+    }
+    notes.push({ freq: fA, freq2: fB, label, idx: i, idx2: j });
+  }
   return { notes, step: Math.round(noteMs() * 1.5) };
 }
 
-// — Spiral succession: notes in comma-drifting [C3,C4); C nodes labelled with accumulated comma
+// — Wolf succession: 12 pure fifths ascending, then closes with C9 via the wolf squeeze.
+//   • In-range (folding = true):  every note is octave-folded into [C3, C5), and the
+//                                 closing C9 is also folded into [C3, C5).
+//   • True     (folding = false): notes play at their true frequencies. Pitches climb
+//                                 continuously. The wolf squeeze is the natural math.
+function buildWolfSuccession() {
+  const freqs = buildWolfFreqs();
+  const notes = ENHARMONIC.map((name, i) => {
+    const f = folding ? foldToRange(freqs[i], RANGE_LO, RANGE_HI) : freqs[i];
+    const label = fmtNote(name, f, folding ? freqs[i] : undefined);
+    return { freq: f, label, idx: i };
+  });
+  if (folding) {
+    // Closing C (11×702¢ + 1×678.5¢ ≈ 8400¢ = 7 octaves) folds down 7 times from C9 → C3.
+    const closeF = foldToRange(C9, RANGE_LO, RANGE_HI);
+    notes.push({
+      freq: closeF,
+      label: 'C' + octaveOf(closeF) + '  ' + closeF.toFixed(2) + ' Hz'
+           + '  ← reached via wolf fifth (678¢; folded from C9)',
+      idx: 0, close: true
+    });
+  } else {
+    notes.push({
+      freq: C9,
+      label: 'C9  ' + C9.toFixed(2) + ' Hz'
+           + '  ← reached via wolf fifth (678¢, 7 octaves above C2)',
+      idx: 0, close: true
+    });
+  }
+  return { notes, step: noteMs() };
+}
+
+// — Wolf intervals: 11 pure fifths (702.0¢) + 1 wolf fifth (678.5¢).
+//   • In-range (folding = true):  fA starts at C2 and is folded into [C3, C5); fB is
+//                                 the pure fifth above fA (or C5 for the wolf).
+//   • True     (folding = false): fA starts at C2 and climbs via pure fifths. fB is
+//                                 the natural pure fifth above fA. The 12th fifth is
+//                                 squashed to land back on C9 (the natural wolf-squeeze point).
+function buildWolfIntervals() {
+  const notes = [];
+  for (let i = 0; i < 12; i++) {
+    const j       = (i + 1) % 12;
+    const isWolf  = (i === 11);
+    // True fA: C2 * 1.5^i  (the i-th pure fifth above C2)
+    const fA_true = C2 * Math.pow(1.5, i);
+    const fA = folding ? foldToRange(fA_true, RANGE_LO, RANGE_HI) : fA_true;
+    let fB;
+    if (folding) {
+      // Wolf: fB = C5 (the in-range closing C).  Otherwise: fB = fA × 1.5.
+      fB = isWolf ? (C3 * 4) : fA * 1.5;
+    } else {
+      // True: fB = fA × 1.5.  For the wolf (i=11), the true fA is C2 * 1.5^11 = 4968.6 Hz
+      // and fB = fA × 1.5 = 7452.9 Hz (12th pure fifth, +23.46¢ above the closing C9).
+      // The wolf squeeze would bring this back to C9 (=8371.97 Hz), but True mode
+      // keeps the un-squeezed value: the listener hears the natural overshoot.
+      fB = fA * 1.5;
+    }
+    const centsVal = (1200 * Math.log2(fB / fA)).toFixed(1);
+    // In In-range mode, the "true" fB is the C2-based 1.5× fA. For the wolf, the
+    // displayed fB is forced to C5 (squeezed from the true C9 = 8371.97 Hz).
+    const fB_true = isWolf ? C9 : (fA_true * 1.5);
+    const label = (folding
+      ? fmtNote(ENHARMONIC[i], fA, fA_true) + '  +  '
+        + fmtNote(ENHARMONIC[j], fB, fB_true)
+      : fmtNote(ENHARMONIC[i], fA) + '  +  '
+        + fmtNote(ENHARMONIC[j], fB))
+      + '  ' + (isWolf ? '🐺 ' : '') + '(' + centsVal + '¢)';
+    notes.push({ freq: fA, freq2: fB, label, idx: i, idx2: j, wolf: isWolf });
+  }
+  return { notes, step: Math.round(noteMs() * 1.5) };
+}
+
+// — Spiral succession: comma-drifting sequence of notes (each pure 702.0¢ fifth).
+//   • In-range (folding = true):  fold into [C3, C4) — every C across revolutions is
+//                                 labelled with its accumulated comma offset, but the
+//                                 actual pitch is octave-reduced back into C3–C4.
+//   • True     (folding = false): no octave folding. Each note is at its true frequency:
+//                                 C3, G3, D4, A4, E5, B5, F♯6, C♯7, G♯7, D♯8, A♯8, F9, C10, ...
+// The comma drift is audible in both: after 12 intervals the 'C' is +23.46¢ sharper.
 function buildSpiralSuccession() {
   const total  = Math.round(spiralRevs * 12) + 1;
   const comma  = (12 * FIFTH_CENTS) - 8400;   // 23.46¢
+  const SUPS   = ['', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'];
   const notes  = [];
   for (let i = 0; i < total; i++) {
     const rev    = Math.floor(i / 12);
     const isC    = (i % 12 === 0);
-    const base   = getSpiralNoteName(i);
-    const label  = (isC && rev > 0)
-      ? base + '  (+' + (rev * comma).toFixed(2) + '¢ from C3)'
-      : base;
-    notes.push({ freq: spiralFreq(i), label, idx: i });
+    const letter = NOTES[i % 12];
+    const sup    = rev > 0 ? SUPS[rev] : '';
+    // True (unfolded) frequency: C3 * 2^(i * FIFTH_CENTS / 1200), no mod
+    const f_true  = C3 * Math.pow(2, (i * FIFTH_CENTS) / 1200);
+    // In-range: octave-mod into [C3, C4)
+    const f_range = C3 * Math.pow(2, ((i * FIFTH_CENTS) % 1200 + 1200) % 1200 / 1200);
+    const f       = folding ? f_range : f_true;
+    const base    = letter + sup + octaveOf(f);
+    const label   = base + '  ' + f.toFixed(2) + ' Hz'
+                  + (folding && Math.abs(f - f_true) > 0.5
+                       ? '  (folded from ' + f_true.toFixed(2) + ' Hz)'
+                       : '')
+                  + (isC && rev > 0
+                       ? '  (+' + (rev * comma).toFixed(2) + '¢ drift from C3)'
+                       : '');
+    notes.push({ freq: f, label, idx: i });
   }
   return { notes, step: Math.round(noteMs() * 0.5) };
 }
 
-// — Spiral intervals: continuously ascending pure fifths, folded into [C3,C5) by octave only.
-// Each fA = previous fB, so NO random jumps — only clean octave-down folds (once per ~5 steps).
-// The comma drift is audible: after 12 intervals the 'C' is +23.46¢ sharper.
+// — Spiral intervals: continuously ascending pure fifths (702.0¢ each).
+//   • In-range (folding = true):  octave-fold at C5 to keep notes in [C3, C5).
+//   • True     (folding = false): keep every fA/fB at its true frequency.
+//                                 fA climbs continuously; pitches spiral off into the ultrasonic.
+// The comma drift is audible in both: after 12 intervals the 'C' is +23.46¢ sharper.
 function buildSpiralIntervals() {
   const total = Math.round(spiralRevs * 12);
-  const C5    = C3 * 4;   // upper fold boundary (2 octaves above C3)
   const notes = [];
   let fA = C3;
   for (let i = 0; i < total; i++) {
-    const fB = fA * 1.5;   // pure fifth above — always fB > fA, never needs upward adjust
-    notes.push({
-      freq: fA, freq2: fB,
-      label: getSpiralNoteName(i) + ' + ' + getSpiralNoteName(i + 1),
-      idx: i, idx2: i + 1
-    });
-    // Advance to next fA: fold back by exactly one octave whenever we exceed C5
-    fA = (fB >= C5) ? fB / 2 : fB;
+    const fB = fA * 1.5;   // pure fifth above — always fB > fA
+    const fA_disp = folding ? foldToRange(fA, RANGE_LO, RANGE_HI) : fA;
+    const fB_disp = folding ? foldToRange(fB, RANGE_LO, RANGE_HI) : fB;
+    const nameA = getSpiralNoteName(i);
+    const nameB = getSpiralNoteName(i + 1);
+    const label = nameA + octaveOf(fA_disp) + '  ' + fA_disp.toFixed(2) + ' Hz  +  '
+                + nameB + octaveOf(fB_disp) + '  ' + fB_disp.toFixed(2) + ' Hz  (701.96¢)';
+    notes.push({ freq: fA_disp, freq2: fB_disp, label, idx: i, idx2: i + 1 });
+    // Advance: fold back by exactly one octave when in-range, or let it climb when true.
+    fA = (folding && fB >= RANGE_HI) ? fB / 2 : fB;
   }
   return { notes, step: Math.round(noteMs() * 0.67) };
 }
@@ -512,12 +706,26 @@ function setStyle(s) {
   playStyle = s;
   document.getElementById('btn-succession').classList.toggle('active', s === 'succession');
   document.getElementById('btn-intervals').classList.toggle('active',  s === 'intervals');
+  document.getElementById('styleHint').textContent = s === 'succession'
+    ? '12 notes ascending, one at a time'
+    : '12 fifths played as simultaneous dyads';
 }
 
 function onRevSlider(v) {
   spiralRevs = parseFloat(v);
   document.getElementById('revLabel').textContent = v;
   if (!isPlaying) draw();
+}
+
+function setFolding(f) {
+  if (isPlaying) stopAll();
+  folding = f;
+  document.getElementById('btn-fold-on').classList.toggle('active',  f);
+  document.getElementById('btn-fold-off').classList.toggle('active', !f);
+  document.getElementById('foldHint').textContent = f
+    ? 'notes stay in [C3, C5)'
+    : 'no folding — pitches climb (or fall) continuously';
+  draw();
 }
 
 // ── DRAW DISPATCH ────────────────────────────────────────────────────────────
@@ -846,21 +1054,27 @@ function lerpColor(c1, c2, t) {
 
 function updateInfo() {
   const p = document.getElementById('infoPanel');
+  const foldNote = folding
+    ? '<em>Octave fold: ON</em> — every note is octave-folded into [C3, C5) so you hear everything in a comfortable register.'
+    : '<em>Octave fold: OFF (True)</em> — notes play at their mathematical frequencies. Pitches climb (or fall) continuously; some may leave audible range.';
   if (mode === 'equal') {
     p.innerHTML = `<strong>Equal Temperament</strong><br>
       Each fifth is compressed to exactly <strong>700¢</strong> (vs. pure 701.955¢).
       All 12 fifths are identical and the circle closes perfectly: 12 × 700¢ = 8400¢ = 7 octaves.
-      <em>Succession</em> plays notes ascending from C2. <em>Intervals</em> plays each fifth as a simultaneous dyad — all 12 sound identical.`;
+      <em>Succession</em> plays notes ascending from C2. <em>Intervals</em> plays each fifth as a simultaneous dyad — all 12 sound identical.
+      <br>${foldNote}`;
   } else if (mode === 'wolf') {
     p.innerHTML = `<strong>Natural Fifths — Pythagorean Tuning</strong><br>
       Eleven fifths are pure at <strong>701.955¢</strong> each; the 12th closes at only
       <strong class="wolf-t">678.5¢</strong> — the wolf fifth, 23.46¢ too narrow.
-      <em>Intervals</em> mode is most revealing: you hear 11 identical pure fifths, then the wolf howls on the 12th.`;
+      <em>Intervals</em> mode is most revealing: you hear 11 identical pure fifths, then the wolf howls on the 12th.
+      <br>${foldNote}`;
   } else {
     p.innerHTML = `<strong>Spiral of Fifths</strong> — <span class="spir-t">no circle, no compromise</span><br>
-      Every fifth is pure (701.955¢), the spiral never closes. <em>Succession</em> plays 5 revolutions
+      Every fifth is pure (701.955¢), the spiral never closes. <em>Succession</em> plays multiple revolutions
       of single notes — the same name sounds sharper each time (+23.46¢/revolution).
-      <em>Intervals</em> plays consecutive pure-fifth dyads; each revolution the absolute pitch drifts up by the Pythagorean comma.`;
+      <em>Intervals</em> plays consecutive pure-fifth dyads; each revolution the absolute pitch drifts up by the Pythagorean comma.
+      <br>${foldNote}`;
   }
 }
 
@@ -884,7 +1098,7 @@ function playClick(freq, dur) {
   const ac = getAC();
   scheduleOsc(freq, ac.currentTime + 0.02, dur || 0.65,
     noteGain(0.30, freq), noteWave(freq));
-  document.getElementById('noteLabel').textContent = freq.toFixed(2) + ' Hz';
+  document.getElementById('nowPlaying').textContent = freq.toFixed(2) + ' Hz';
 }
 
 function playClickInterval(f1, f2, isWolf) {
@@ -895,7 +1109,7 @@ function playClickInterval(f1, f2, isWolf) {
   scheduleOsc(f1, t0,         dur, noteGain(base,        f1), 'sine',     -0.45);
   scheduleOsc(f2, t0 + 0.008, dur, noteGain(base * 0.92, f2), 'triangle',  0.45);
   const cents = (1200 * Math.log2(f2 / f1)).toFixed(1);
-  document.getElementById('noteLabel').textContent =
+  document.getElementById('nowPlaying').textContent =
     f1.toFixed(2) + ' + ' + f2.toFixed(2) + ' Hz  [' + cents + '¢]';
 }
 
